@@ -52,3 +52,65 @@ jobs:
         run: ~/godot-bin/godot --headless --path game --script res://tests/smoke_test.gd
       - name: Unit tests
         run: ~/godot-bin/godot --headless --path game --script res://tests/run_tests.gd
+
+  engine:
+    name: Engine modules (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            os: ubuntu-latest
+          - platform: macos
+            os: macos-latest
+          - platform: windows
+            os: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install SCons
+        run: pip install scons
+      - name: Cache godot-cpp build
+        uses: actions/cache@v4
+        with:
+          path: |
+            engine/godot-cpp/bin
+            engine/godot-cpp/gen
+            engine/godot-cpp/src
+            engine/.sconsign.dblite
+          key: godot-cpp-${{ matrix.platform }}-${{ hashFiles('.gitmodules', 'engine/godot-cpp/SConstruct') }}
+      - name: Build (template_debug)
+        working-directory: engine
+        run: scons platform=${{ matrix.platform }} target=template_debug
+      - name: Cache Godot
+        if: matrix.platform == 'linux'
+        id: cache-godot-engine
+        uses: actions/cache@v4
+        with:
+          path: ~/godot-bin
+          key: godot-${{ env.GODOT_VERSION }}-linux-x86_64
+      - name: Download Godot
+        if: matrix.platform == 'linux' && steps.cache-godot-engine.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/godot-bin
+          curl -sSL -o /tmp/godot.zip \
+            "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          mv "/tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" ~/godot-bin/godot
+          chmod +x ~/godot-bin/godot
+      # Import WITHOUT the manifest installed: `--import` boots the full
+      # editor, whose shutdown path is unrelated to what we are testing.
+      - name: Headless import
+        if: matrix.platform == 'linux'
+        run: ~/godot-bin/godot --headless --path game --import
+      - name: Install native manifest
+        if: matrix.platform == 'linux'
+        run: cp engine/gta_native.gdextension.example game/bin/gta_native.gdextension
+      - name: Native smoke test
+        if: matrix.platform == 'linux'
+        run: ~/godot-bin/godot --headless --path game --script res://tests/native_smoke_test.gd
